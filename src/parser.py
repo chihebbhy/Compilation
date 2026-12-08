@@ -18,18 +18,24 @@ retour) : aucun compteur global ou statique.
 Schema de traduction (h = attribut herite : fragment deja construit,
 s = attribut synthetise, n = prochain etat libre, herite ; n' synthetise) :
 
-    R      -> T R'      { R'.h = T.s ; R'.n = T.n' ; R.s = R'.s }
-    R'     -> '|' T R'1 { R'1.h = union(R'.h, T.s) ; R'.s = R'1.s }
-    R'     -> eps       { R'.s = R'.h }
-    T      -> F T'      { T'.h = F.s ; T.s = T'.s }
-    T'     -> F T'1     { T'1.h = concat(T'.h, F.s) ; T'.s = T'1.s }
-    T'     -> eps       { T'.s = T'.h }
-    F      -> A F'      { F'.h = A.s ; F.s = F'.s }
-    F'     -> '*' F'1   { F'1.h = etoile(F'.h) ; F'.s = F'1.s }   (idem + et ?)
-    F'     -> eps       { F'.s = F'.h }
-    A      -> '(' R ')' { A.s = R.s }
-    A      -> SYMBOLE   { A.s = symbole(SYMBOLE.lexeme) }
-    A      -> '@'       { A.s = mot_vide() }
+    R  -> T R'       { T.n = R.n ; R'.h = T.s ; R'.n = T.n' ; R.s = R'.s ; R.n' = R'.n' }
+
+    R' -> '|' T R'1  { T.n = R'.n ; (R'1.h, R'1.n) = union(R'.h, T.s, T.n') ; R'.s = R'1.s ; R'.n' = R'1.n' }
+    R' -> eps        { R'.s = R'.h ; R'.n' = R'.n }
+
+    T  -> F T'       { F.n = T.n ; T'.h = F.s ; T'.n = F.n' ; T.s = T'.s ; T.n' = T'.n' }
+
+    T' -> F T'1      { F.n = T'.n ; (T'1.h, T'1.n) = concat(T'.h, F.s, F.n') ; T'.s = T'1.s ; T'.n' = T'1.n' }
+    T' -> eps        { T'.s = T'.h ; T'.n' = T'.n }
+
+    F  -> A F'       { A.n = F.n ; F'.h = A.s ; F'.n = A.n' ; F.s = F'.s ; F.n' = F'.n' }
+
+    F' -> '*' F'1    { (F'1.h, F'1.n) = etoile(F'.h, F'.n) ; F'.s = F'1.s ; F'.n' = F'1.n' }      (same for + and ?)
+    F' -> eps        { F'.s = F'.h ; F'.n' = F'.n }
+
+    A  -> '(' R ')'  { R.n = A.n ; A.s = R.s ; A.n' = R.n' }
+    A  -> SYMBOLE    { (A.s, A.n') = symbole(SYMBOLE.lexeme, A.n) }
+    A  -> '@'        { (A.s, A.n') = mot_vide(A.n) }
 """
 import sys
 
@@ -40,12 +46,10 @@ from automate import symbole, mot_vide, union, concat, etoile, plus, optionnel
 Types = TokenType
 _FIRST_F = (Types.LEFTPAR, Types.SYMBOLE, Types.VIDE)
 # ordre d'affichage des jetons attendus
-_ORDRE = [Types.UNION, Types.ETOILE, Types.PLUS, Types.OPTION, Types.LEFTPAR,
-          Types.RIGHTPAR, Types.SYMBOLE, Types.VIDE, Types.EOF]
-_NOMS = {Types.UNION: "'|'", Types.ETOILE: "'*'", Types.PLUS: "'+'",
-         Types.OPTION: "'?'", Types.LEFTPAR: "'('", Types.RIGHTPAR: "')'",
-         Types.SYMBOLE: "symbole", Types.VIDE: "'@'",
-         Types.EOF: "fin de l'expression"}
+_ORDRE = [Types.UNION, Types.ETOILE, Types.PLUS, Types.OPTION, Types.LEFTPAR,Types.RIGHTPAR, Types.SYMBOLE, Types.VIDE, Types.EOF]
+_NOMS = {Types.UNION: "'|'", Types.ETOILE: "'*'", Types.PLUS: "'+'",Types.OPTION: "'?'",
+        Types.LEFTPAR: "'('", Types.RIGHTPAR: "')'",Types.SYMBOLE: "symbole",
+        Types.VIDE: "'@'",Types.EOF: "fin de l'expression"}
 
 
 class ErreurSyntaxique(Exception):
@@ -55,8 +59,7 @@ class ErreurSyntaxique(Exception):
             liste = ", ".join(noms[:-1]) + " ou " + noms[-1]
         else:
             liste = noms[0]
-        found = ("fin de l'expression" if trouve.type == Types.EOF
-                 else f"'{trouve.lexeme}'")
+        found = ("fin de l'expression" if trouve.type == Types.EOF else f"'{trouve.lexeme}'")
         super().__init__(
             f"Erreur à la position {position} : {liste} attendu, {found} trouvé"
         )
@@ -88,8 +91,7 @@ class Parser:
         return token
 
     def erreur(self):
-        raise ErreurSyntaxique(self.current.position, self.attendus,
-                               self.current)
+        raise ErreurSyntaxique(self.current.position, self.attendus, self.current)
 
     # -- point d'entree ---------------------------------------------------
     def analyse(self, n0=0):
@@ -99,6 +101,7 @@ class Parser:
         Le numero de depart n0 est un parametre : aucun etat global."""
         # une procedure recursive par symbole/operateur : on releve la limite
         sys.setrecursionlimit(max(sys.getrecursionlimit(), 20000))
+        
         frag, n = self.R(n0)
         self.consume(Types.EOF)
         self.prochain = n
@@ -163,20 +166,6 @@ class Parser:
             self.consume(Types.VIDE)
             return automate.mot_vide(n)
         self.erreur()
-
-
-def compter_n(texte):
-    """n = nombre de symboles et d'operateurs (@ | * + ?), hors
-    concatenation et parentheses : sert a verifier 'au plus 2n etats'."""
-    lexer = Lexer(texte)
-    compte = 0
-    while True:
-        j = lexer.nextToken()
-        if j.type == Types.EOF:
-            return compte
-        if j.type not in (Types.LEFTPAR, Types.RIGHTPAR):
-            compte += 1
-
 
 if __name__ == "__main__":
     texte = sys.argv[1] if len(sys.argv) > 1 else ""
